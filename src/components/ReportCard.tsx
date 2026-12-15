@@ -5,6 +5,7 @@ import { Student, Grade, Class } from '../types';
 import { GraduationCap, Search, Printer, Download, AlertCircle } from 'lucide-react';
 import { handleFirestoreError } from '../utils/errorHandling';
 import { schoolDataCache, studentGradesCache } from '../utils/dataCache';
+import { isFaltasSubject } from '../utils/subjects';
 
 interface ReportCardProps {
   schoolId: string;
@@ -223,6 +224,31 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
     }
   };
 
+  // Nota do bimestre: arredondada de meio em meio ponto (8,2 -> 8,0; 8,6 -> 8,5; 8,8 -> 9,0)
+  const roundBimestre = (value: number): number => value > 0 ? roundAverage(value) : 0;
+
+  // Nota final: soma dos 4 bimestres (já arredondados) ÷ 4, sem arredondar, 2 casas (8,5375 -> 8,53)
+  const notaFinal = (grades: Record<string, number>): number => {
+    const soma = ['1º Bimestre', '2º Bimestre', '3º Bimestre', '4º Bimestre']
+      .reduce((acc, p) => acc + roundBimestre(grades[p] || 0), 0);
+    return Math.floor((soma / 4) * 100 + 1e-9) / 100;
+  };
+
+  // Média geral: média das notas finais de cada componente, sem arredondar
+  const mediaGeral = (grades: Grade[]): number => {
+    const porDisciplina: Record<string, Record<string, number>> = {};
+    grades.forEach(g => {
+      const id = g.subjectId || 'default';
+      if (isFaltasSubject(id, subjects)) return;
+      porDisciplina[id] = porDisciplina[id] || {};
+      const atual = porDisciplina[id][g.period];
+      porDisciplina[id][g.period] = atual ? Math.max(atual, g.value) : g.value;
+    });
+    const finais = Object.values(porDisciplina).map(notaFinal);
+    if (finais.length === 0) return 0;
+    return Math.floor((finais.reduce((a, b) => a + b, 0) / finais.length) * 100 + 1e-9) / 100;
+  };
+
   const filteredStudents = students.filter(s => {
     const fullName = `${s.firstName || ''} ${s.lastName || ''}`.toLowerCase();
     const regNumber = (s.registrationNumber || '').toLowerCase();
@@ -233,7 +259,9 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
     return matchesSearch && matchesClass;
   });
 
-  const renderReportCard = (student: Student, studentGrades: Grade[], studentAbsences: Record<string, Record<string, number>>, isBulk = false) => {
+  const renderReportCard = (student: Student, rawStudentGrades: Grade[], studentAbsences: Record<string, Record<string, number>>, isBulk = false) => {
+    // Notas lançadas em "Todas" não pertencem a nenhum componente curricular
+    const studentGrades = rawStudentGrades.filter(g => !isFaltasSubject(g.subjectId || 'default', subjects));
     return (
       <div key={student.id} className={`bg-white rounded-2xl shadow-xl border border-slate-100 overflow-hidden print:overflow-visible ${isBulk ? 'print:shadow-none print:border-none mb-8 page-break-after-always' : ''}`}>
         <div className="p-8 bg-slate-900 text-white">
@@ -287,7 +315,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
                 // Process grades
                 studentGrades.forEach(grade => {
                   const subjectId = grade.subjectId || 'default';
-                  const subjectName = subjectId === 'default' ? 'FALTAS' : (subjects[subjectId]?.name || 'FALTAS');
+                  const subjectName = isFaltasSubject(subjectId, subjects) ? 'FALTAS' : subjects[subjectId].name;
                   const workload = subjects[subjectId]?.workload;
 
                   if (!groupedData[subjectName]) {
@@ -302,7 +330,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
                 // Process absences
                 const globalAbsences: Record<string, number> = {};
                 Object.entries(studentAbsences).forEach(([subjectId, abs]) => {
-                  const subjectName = subjectId === 'default' ? 'FALTAS' : (subjects[subjectId]?.name || 'FALTAS');
+                  const subjectName = isFaltasSubject(subjectId, subjects) ? 'FALTAS' : subjects[subjectId].name;
                   if (!groupedData[subjectName]) {
                     groupedData[subjectName] = { grades: {}, absences: {} };
                   }
@@ -313,7 +341,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
                   });
                 });
 
-                if (classList.find(c => c.id === student.classId)?.educationLevel !== 'Ensino Fundamental I' && Object.keys(studentAbsences).length > 0) {
+                if (Object.keys(studentAbsences).length > 0) {
                   if (!groupedData['FALTAS']) {
                     groupedData['FALTAS'] = { grades: {}, absences: {} };
                   }
@@ -327,19 +355,17 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
                 });
 
                 return entries.map(([subjectName, data]) => {
-                  const b1 = data.grades['1º Bimestre'] || 0;
-                  const b2 = data.grades['2º Bimestre'] || 0;
-                  const b3 = data.grades['3º Bimestre'] || 0;
-                  const b4 = data.grades['4º Bimestre'] || 0;
+                  const b1 = roundBimestre(data.grades['1º Bimestre'] || 0);
+                  const b2 = roundBimestre(data.grades['2º Bimestre'] || 0);
+                  const b3 = roundBimestre(data.grades['3º Bimestre'] || 0);
+                  const b4 = roundBimestre(data.grades['4º Bimestre'] || 0);
                   
                   const f1 = data.absences['1º Bimestre'] || 0;
                   const f2 = data.absences['2º Bimestre'] || 0;
                   const f3 = data.absences['3º Bimestre'] || 0;
                   const f4 = data.absences['4º Bimestre'] || 0;
                   
-                  const count = [b1, b2, b3, b4].filter(v => v > 0).length;
-                  const rawMedia = count > 0 ? (b1 + b2 + b3 + b4) / count : 0;
-                  const media = rawMedia > 0 ? roundAverage(rawMedia) : 0;
+                  const media = notaFinal(data.grades);
                   const fTotal = (data.absences['Total'] || 0) + f1 + f2 + f3 + f4;
 
                   return (
@@ -347,22 +373,22 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
                       <td className="py-4 font-semibold text-slate-800">{subjectName}</td>
                       <td className="py-4 text-center text-slate-500 font-medium">{data.workload ? `${data.workload}h` : '-'}</td>
                       <td className="py-4 text-center text-slate-500">
-                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b1 > 0 ? b1.toFixed(2).replace('.', ',') : '-')}</span>
+                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b1 > 0 ? b1.toFixed(1).replace('.', ',') : '-')}</span>
                         <span className="mx-1 text-slate-300">|</span>
                         <span className="text-red-500 text-sm">{subjectName === 'FALTAS' ? f1 : (f1 > 0 ? f1 : '-')}</span>
                       </td>
                       <td className="py-4 text-center text-slate-500">
-                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b2 > 0 ? b2.toFixed(2).replace('.', ',') : '-')}</span>
+                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b2 > 0 ? b2.toFixed(1).replace('.', ',') : '-')}</span>
                         <span className="mx-1 text-slate-300">|</span>
                         <span className="text-red-500 text-sm">{subjectName === 'FALTAS' ? f2 : (f2 > 0 ? f2 : '-')}</span>
                       </td>
                       <td className="py-4 text-center text-slate-500">
-                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b3 > 0 ? b3.toFixed(2).replace('.', ',') : '-')}</span>
+                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b3 > 0 ? b3.toFixed(1).replace('.', ',') : '-')}</span>
                         <span className="mx-1 text-slate-300">|</span>
                         <span className="text-red-500 text-sm">{subjectName === 'FALTAS' ? f3 : (f3 > 0 ? f3 : '-')}</span>
                       </td>
                       <td className="py-4 text-center text-slate-500">
-                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b4 > 0 ? b4.toFixed(2).replace('.', ',') : '-')}</span>
+                        <span className="font-bold">{subjectName === 'FALTAS' ? '-' : (b4 > 0 ? b4.toFixed(1).replace('.', ',') : '-')}</span>
                         <span className="mx-1 text-slate-300">|</span>
                         <span className="text-red-500 text-sm">{subjectName === 'FALTAS' ? f4 : (f4 > 0 ? f4 : '-')}</span>
                       </td>
@@ -391,13 +417,13 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
               <div>
                 <p className="text-sm text-slate-500 font-medium">Média Geral</p>
                 <p className="text-3xl font-bold text-slate-900">
-                  {roundAverage(studentGrades.reduce((acc, g) => acc + g.value, 0) / studentGrades.length).toFixed(2).replace('.', ',')}
+                  {mediaGeral(studentGrades).toFixed(2).replace('.', ',')}
                 </p>
               </div>
               <div className="text-right">
                 <p className="text-sm text-slate-500 font-medium">Status Final</p>
-                <p className={`text-xl font-bold ${roundAverage(studentGrades.reduce((acc, g) => acc + g.value, 0) / studentGrades.length) >= 6 ? 'text-emerald-600' : 'text-red-600'}`}>
-                  {roundAverage(studentGrades.reduce((acc, g) => acc + g.value, 0) / studentGrades.length) >= 6 ? 'APROVADO' : 'EM RECUPERAÇÃO'}
+                <p className={`text-xl font-bold ${mediaGeral(studentGrades) >= 6 ? 'text-emerald-600' : 'text-red-600'}`}>
+                  {mediaGeral(studentGrades) >= 6 ? 'APROVADO' : 'EM RECUPERAÇÃO'}
                 </p>
               </div>
             </div>

@@ -6,6 +6,7 @@ import { FileText, Printer, Search, GraduationCap, School, AlertCircle, Clipboar
 import { motion } from 'motion/react';
 import { handleFirestoreError } from '../utils/errorHandling';
 import { schoolDataCache, studentGradesCache } from '../utils/dataCache';
+import { isFaltasSubject } from '../utils/subjects';
 
 interface OfficialDocumentsProps {
   schoolId: string;
@@ -232,7 +233,12 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
     }
   };
 
-  const renderDocument = (student: Student, studentGrades: Grade[], studentAbsences: Record<string, Record<string, number>>, isBulk = false) => {
+  // Nota do bimestre: arredondada de meio em meio ponto, mesma regra da média (8,2 -> 8,0; 8,6 -> 8,5; 8,8 -> 9,0)
+  const roundBimestre = (value: number): number => value > 0 ? roundAverage(value) : 0;
+
+  const renderDocument = (student: Student, rawStudentGrades: Grade[], studentAbsences: Record<string, Record<string, number>>, isBulk = false) => {
+    // Notas lançadas em "Todas" não pertencem a nenhum componente curricular
+    const studentGrades = rawStudentGrades.filter(g => !isFaltasSubject(g.subjectId || 'default', subjects));
     return (
       <div key={student.id} className={`bg-white p-6 shadow-xl border border-slate-100 min-h-[800px] overflow-hidden print:overflow-visible print:shadow-none print:border-none print:p-0 ${isBulk ? 'mb-8 page-break-after-always' : ''}`}>
         {/* Document Header */}
@@ -337,18 +343,20 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                     const subjectId = grade.subjectId || 'default';
                     acc[subjectId] = true;
                     return acc;
-                  }, {} as Record<string, boolean>)), ...Object.keys(studentAbsences)]));
+                  }, {} as Record<string, boolean>)), ...Object.keys(studentAbsences)]
+                    // "Todas"/sem disciplina viram uma única linha de FALTAS
+                    .map(id => isFaltasSubject(id, subjects) ? 'default' : id)));
 
                   const sortedSubjectIds = allSubjectIds.sort((a, b) => {
-                    const nameA = a === 'default' ? 'FALTAS' : (subjects[a]?.name || 'FALTAS');
-                    const nameB = b === 'default' ? 'FALTAS' : (subjects[b]?.name || 'FALTAS');
+                    const nameA = isFaltasSubject(a, subjects) ? 'FALTAS' : subjects[a].name;
+                    const nameB = isFaltasSubject(b, subjects) ? 'FALTAS' : subjects[b].name;
                     if (nameA === 'FALTAS') return 1;
                     if (nameB === 'FALTAS') return -1;
                     return nameA.localeCompare(nameB);
                   });
 
                   return sortedSubjectIds.map((subjectId) => {
-                    const subjectName = subjectId === 'default' ? 'FALTAS' : (subjects[subjectId]?.name || 'FALTAS');
+                    const subjectName = isFaltasSubject(subjectId, subjects) ? 'FALTAS' : subjects[subjectId].name;
                     // Deduplicate by period keeping the highest grade (same rule as ReportCard)
                     const periodGrades: Record<string, number> = {};
                     studentGrades.filter(g => (g.subjectId || 'default') === subjectId).forEach(g => {
@@ -358,8 +366,11 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                   const rawMedia = subjectGradesList.length > 0 ? subjectGradesList.reduce((acc, v) => acc + v, 0) / subjectGradesList.length : 0;
                   const media = rawMedia > 0 ? roundAverage(rawMedia) : 0;
                   
-                  const abs = (studentAbsences as any)[subjectId] || {};
-                  const fTotal = Object.values(abs).reduce((sum: any, val: any) => sum + val, 0) as number;
+                  // A linha FALTAS mostra o total de faltas do aluno
+                  const absList = subjectName === 'FALTAS'
+                    ? Object.values(studentAbsences)
+                    : [(studentAbsences as any)[subjectId] || {}];
+                  const fTotal = absList.reduce((total: number, abs: any) => total + (Object.values(abs).reduce((sum: any, val: any) => sum + val, 0) as number), 0);
 
                   return (
                     <tr key={subjectId}>
@@ -429,6 +440,7 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                   <th className="border border-slate-900 p-2 text-center">4º Bim<br/><span className="text-[10px] font-normal">Nota | Faltas</span></th>
                   <th className="border border-slate-900 p-2 text-center">Média</th>
                   <th className="border border-slate-900 p-2 text-center">Total Faltas</th>
+                  <th className="border border-slate-900 p-2 text-center">Resultado</th>
                 </tr>
               </thead>
               <tbody>
@@ -443,7 +455,7 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                   // Process grades
                   studentGrades.forEach(grade => {
                     const subjectId = grade.subjectId || 'default';
-                    const subjectName = subjectId === 'default' ? 'FALTAS' : (subjects[subjectId]?.name || 'FALTAS');
+                    const subjectName = isFaltasSubject(subjectId, subjects) ? 'FALTAS' : subjects[subjectId].name;
                     const workload = subjects[subjectId]?.workload;
                     
                     if (!groupedData[subjectName]) {
@@ -458,7 +470,7 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                   // Process absences
                   const globalAbsences: Record<string, number> = {};
                   Object.entries(studentAbsences).forEach(([subjectId, abs]) => {
-                    const subjectName = subjectId === 'default' ? 'FALTAS' : (subjects[subjectId]?.name || 'FALTAS');
+                    const subjectName = isFaltasSubject(subjectId, subjects) ? 'FALTAS' : subjects[subjectId].name;
                     if (!groupedData[subjectName]) {
                       groupedData[subjectName] = { grades: {}, absences: {} };
                     }
@@ -469,7 +481,7 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                     });
                   });
 
-                  if (classList.find(c => c.id === student.classId)?.educationLevel !== 'Ensino Fundamental I' && Object.keys(studentAbsences).length > 0) {
+                  if (Object.keys(studentAbsences).length > 0) {
                     if (!groupedData['FALTAS']) {
                       groupedData['FALTAS'] = { grades: {}, absences: {} };
                     }
@@ -483,10 +495,10 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                   });
 
                   return entries.map(([subjectName, data]) => {
-                    const b1 = data.grades['1º Bimestre'] || 0;
-                    const b2 = data.grades['2º Bimestre'] || 0;
-                    const b3 = data.grades['3º Bimestre'] || 0;
-                    const b4 = data.grades['4º Bimestre'] || 0;
+                    const b1 = roundBimestre(data.grades['1º Bimestre'] || 0);
+                    const b2 = roundBimestre(data.grades['2º Bimestre'] || 0);
+                    const b3 = roundBimestre(data.grades['3º Bimestre'] || 0);
+                    const b4 = roundBimestre(data.grades['4º Bimestre'] || 0);
                     
                     const f1 = data.absences['1º Bimestre'] || 0;
                     const f2 = data.absences['2º Bimestre'] || 0;
@@ -497,32 +509,37 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                     const rawMedia = count > 0 ? (b1 + b2 + b3 + b4) / count : 0;
                     const media = rawMedia > 0 ? roundAverage(rawMedia) : 0;
                     const fTotal = (data.absences['Total'] || 0) + f1 + f2 + f3 + f4;
+                    // Nota final: soma dos 4 bimestres dividida por 4, sem arredondar (corta em 2 casas: 8,5333 -> 8,53)
+                    const mediaAnual = Math.floor(((b1 + b2 + b3 + b4) / 4) * 100 + 1e-9) / 100;
 
                     return (
                       <tr key={subjectName}>
                         <td className="border border-slate-900 p-2 font-bold">{subjectName}</td>
                         <td className="border border-slate-900 p-2 text-center">{data.workload ? `${data.workload}h` : '-'}</td>
                         <td className="border border-slate-900 p-2 text-center">
-                          {subjectName === 'FALTAS' ? '-' : (b1 > 0 ? b1.toFixed(2).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f1 : (f1 > 0 ? f1 : '-')}</span>
+                          {subjectName === 'FALTAS' ? '-' : (b1 > 0 ? b1.toFixed(1).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f1 : (f1 > 0 ? f1 : '-')}</span>
                         </td>
                         <td className="border border-slate-900 p-2 text-center">
-                          {subjectName === 'FALTAS' ? '-' : (b2 > 0 ? b2.toFixed(2).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f2 : (f2 > 0 ? f2 : '-')}</span>
+                          {subjectName === 'FALTAS' ? '-' : (b2 > 0 ? b2.toFixed(1).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f2 : (f2 > 0 ? f2 : '-')}</span>
                         </td>
                         <td className="border border-slate-900 p-2 text-center">
-                          {subjectName === 'FALTAS' ? '-' : (b3 > 0 ? b3.toFixed(2).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f3 : (f3 > 0 ? f3 : '-')}</span>
+                          {subjectName === 'FALTAS' ? '-' : (b3 > 0 ? b3.toFixed(1).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f3 : (f3 > 0 ? f3 : '-')}</span>
                         </td>
                         <td className="border border-slate-900 p-2 text-center">
-                          {subjectName === 'FALTAS' ? '-' : (b4 > 0 ? b4.toFixed(2).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f4 : (f4 > 0 ? f4 : '-')}</span>
+                          {subjectName === 'FALTAS' ? '-' : (b4 > 0 ? b4.toFixed(1).replace('.', ',') : '-')} <span className="text-slate-400">|</span> <span className="text-red-600">{subjectName === 'FALTAS' ? f4 : (f4 > 0 ? f4 : '-')}</span>
                         </td>
-                        <td className="border border-slate-900 p-2 text-center font-bold">{subjectName === 'FALTAS' ? '-' : (media > 0 ? media.toFixed(2).replace('.', ',') : '-')}</td>
+                        <td className="border border-slate-900 p-2 text-center font-bold">{subjectName === 'FALTAS' ? '-' : (mediaAnual > 0 ? mediaAnual.toFixed(2).replace('.', ',') : '-')}</td>
                         <td className="border border-slate-900 p-2 text-center font-bold">{fTotal}</td>
+                        <td className="border border-slate-900 p-2 text-center font-bold">
+                          {subjectName === 'FALTAS' ? '-' : (mediaAnual >= 6 ? 'APROVADO' : 'RECUPERAÇÃO')}
+                        </td>
                       </tr>
                     );
                   });
                 })()}
                 {studentGrades.length === 0 && Object.keys(studentAbsences).length === 0 && (
                   <tr>
-                    <td colSpan={8} className="border border-slate-900 p-8 text-center italic text-slate-400">
+                    <td colSpan={9} className="border border-slate-900 p-8 text-center italic text-slate-400">
                       Nenhum registro encontrado para este aluno.
                     </td>
                   </tr>
