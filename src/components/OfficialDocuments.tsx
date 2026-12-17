@@ -380,7 +380,7 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                       <td className="border border-slate-900 p-2 text-center font-bold">{subjectName === 'FALTAS' ? '-' : (media > 0 ? media.toFixed(2).replace('.', ',') : '-')}</td>
                       <td className="border border-slate-900 p-2 text-center font-bold">{fTotal}</td>
                       <td className="border border-slate-900 p-2 text-center font-bold">
-                        {subjectName === 'FALTAS' ? '-' : (media >= 6 ? 'APROVADO' : media > 0 ? 'RECUPERAÇÃO' : '-')}
+                        {subjectName === 'FALTAS' ? '-' : (media >= 6 ? 'APROVADO' : media > 0 ? 'REPROVADO' : '-')}
                       </td>
                     </tr>
                   );
@@ -531,7 +531,7 @@ export const OfficialDocuments: React.FC<OfficialDocumentsProps> = ({ schoolId }
                         <td className="border border-slate-900 p-2 text-center font-bold">{subjectName === 'FALTAS' ? '-' : (mediaAnual > 0 ? mediaAnual.toFixed(2).replace('.', ',') : '-')}</td>
                         <td className="border border-slate-900 p-2 text-center font-bold">{fTotal}</td>
                         <td className="border border-slate-900 p-2 text-center font-bold">
-                          {subjectName === 'FALTAS' ? '-' : (mediaAnual >= 6 ? 'APROVADO' : 'RECUPERAÇÃO')}
+                          {subjectName === 'FALTAS' ? '-' : (mediaAnual >= 6 ? 'APROVADO' : 'REPROVADO')}
                         </td>
                       </tr>
                     );

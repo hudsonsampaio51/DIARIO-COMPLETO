@@ -423,7 +423,7 @@ export const ReportCard: React.FC<ReportCardProps> = ({ schoolId }) => {
               <div className="text-right">
                 <p className="text-sm text-slate-500 font-medium">Status Final</p>
                 <p className={`text-xl font-bold ${mediaGeral(studentGrades) >= 6 ? 'text-emerald-600' : 'text-red-600'}`}>
-                  {mediaGeral(studentGrades) >= 6 ? 'APROVADO' : 'EM RECUPERAÇÃO'}
+                  {mediaGeral(studentGrades) >= 6 ? 'APROVADO' : 'REPROVADO'}
                 </p>
               </div>
             </div>
