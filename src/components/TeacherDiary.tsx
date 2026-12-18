@@ -40,6 +40,8 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
   const [newSessionSubjectId, setNewSessionSubjectId] = useState<string>('');
   const [editingContent, setEditingContent] = useState<string>('');
   const [selectedReportMonth, setSelectedReportMonth] = useState(new Date().getMonth() + 1);
+  // Mês final para gerar vários meses de uma vez (igual ao inicial = só um mês)
+  const [reportMonthEnd, setReportMonthEnd] = useState(new Date().getMonth() + 1);
   const [feedback, setFeedback] = useState<{ message: string, type: 'success' | 'error' } | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState<{ show: boolean, id: string } | null>(null);
   const [showSessionManager, setShowSessionManager] = useState(false);
@@ -1389,11 +1391,27 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
                       <div className="flex flex-col xs:flex-row items-stretch xs:items-center gap-2 sm:border-l border-slate-200 sm:pl-4 pt-4 sm:pt-0 border-t sm:border-t-0 mt-2 sm:mt-0 w-full sm:w-auto">
                         <select 
                           value={selectedReportMonth}
-                          onChange={e => setSelectedReportMonth(parseInt(e.target.value))}
+                          onChange={e => {
+                            const m = parseInt(e.target.value);
+                            setSelectedReportMonth(m);
+                            setReportMonthEnd(m);
+                          }}
                           className="px-3 py-2 rounded-lg border border-slate-200 outline-none text-sm font-medium bg-white flex-1"
+                          title="Mês inicial"
                         >
                           {['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'].map((m, i) => (
                             <option key={i + 1} value={i + 1}>{m}</option>
+                          ))}
+                        </select>
+                        <span className="text-sm text-slate-500 text-center">até</span>
+                        <select 
+                          value={Math.max(reportMonthEnd, selectedReportMonth)}
+                          onChange={e => setReportMonthEnd(parseInt(e.target.value))}
+                          className="px-3 py-2 rounded-lg border border-slate-200 outline-none text-sm font-medium bg-white flex-1"
+                          title="Mês final (para gerar vários meses no mesmo PDF)"
+                        >
+                          {['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'].map((m, i) => (
+                            <option key={i + 1} value={i + 1} disabled={i + 1 < selectedReportMonth}>{m}</option>
                           ))}
                         </select>
                         <div className="flex flex-col items-center xs:items-end w-full xs:w-auto mt-2 xs:mt-0">
@@ -1912,12 +1930,12 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
 
       {/* Print View: Monthly Diary */}
       {selectedClass && (() => {
-        const filteredSessions = sessions.filter(s => {
-          const date = new Date(s.date + 'T12:00:00');
-          return date.getMonth() + 1 === selectedReportMonth;
-        });
-
-        const monthName = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'][selectedReportMonth - 1];
+        // Meses a imprimir: do mês inicial até o final. Com mais de um mês, pula meses sem aula (ex.: férias)
+        const lastReportMonth = Math.max(reportMonthEnd, selectedReportMonth);
+        const sessionsOfMonth = (m: number) => sessions.filter(s => new Date(s.date + 'T12:00:00').getMonth() + 1 === m);
+        const allMonths = Array.from({ length: lastReportMonth - selectedReportMonth + 1 }, (_, i) => selectedReportMonth + i);
+        const monthsWithClasses = allMonths.filter(m => sessionsOfMonth(m).length > 0);
+        const monthsToPrint = allMonths.length === 1 || monthsWithClasses.length === 0 ? [selectedReportMonth] : monthsWithClasses;
 
         const totalWorkload = subjects.reduce((acc, s) => acc + (s.workload || 0), 0);
         const currentSubject = subjects.find(s => s.id === selectedSubjectId);
@@ -1925,6 +1943,11 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
         return (
           <>
             <div ref={printRef} className="hidden print:block bg-white p-0 text-slate-900 w-full">
+            {monthsToPrint.map((reportMonth, monthIdx) => {
+            const filteredSessions = sessionsOfMonth(reportMonth);
+            const monthName = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'][reportMonth - 1];
+            return (
+            <div key={reportMonth} style={monthIdx < monthsToPrint.length - 1 ? { pageBreakAfter: 'always', breakAfter: 'page' } : {}}>
             {/* Page 1: Frequency */}
             <div className="page-break-after-always p-2">
             <div className="border-2 border-slate-900 p-1">
@@ -2026,7 +2049,7 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
                     const studentAbsences = monthlyAttendance.filter(a => {
                       // Count absences that match the selected month
                       const attDate = new Date(a.date + 'T12:00:00');
-                      const isCorrectMonth = attDate.getMonth() + 1 === selectedReportMonth;
+                      const isCorrectMonth = attDate.getMonth() + 1 === reportMonth;
 
                       // If "TODAS" is selected, include all subjects; otherwise match the specific subject
                       const isCorrectSubject = selectedSubjectId === 'TODAS' || !a.subjectId || a.subjectId === selectedSubjectId;
@@ -2108,7 +2131,7 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
 
 
           {/* Page 2: Content */}
-          <div className="min-h-screen p-4 mt-8">
+          <div className="p-2">
             <div className="border-2 border-slate-900 p-2">
               <div className="text-center mb-4 border-b border-slate-900 pb-2">
                 <h2 className="text-sm font-black uppercase">Registro de Conteúdos Ministrados</h2>
@@ -2181,6 +2204,9 @@ export const TeacherDiary: React.FC<TeacherDiaryProps> = ({ teacherId, role, sch
               </div>
             </div>
           </div>
+            </div>
+            );
+            })}
           </div>
           
           <div ref={printGradesRef} className="hidden print:block bg-white p-0 text-slate-900 w-full">
